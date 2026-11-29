@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "motion/react";
 import { ArrowLeft, ArrowRight, Settings2, Edit2, Check, Share, Image as ImageIcon, Rocket } from "lucide-react";
-import { saveQuizToVercel } from "../lib/api";
+import { saveLocalQuizRecord, saveQuizToVercel } from "../lib/api";
 import { PRESET_QUESTIONS } from "../lib/constants";
 import { getRandomQuestions } from "../lib/quizUtils";
 
@@ -135,6 +135,13 @@ export default function CreateQuiz({ onExit, onStepChange, isAIStudio }: CreateQ
         };
         const id = await saveQuizToVercel(payload);
         setUserid(id);
+        saveLocalQuizRecord({
+          quizId: id,
+          secret,
+          title,
+          hostName,
+          createdAt,
+        });
     } catch(err) {
         console.error(err);
     }

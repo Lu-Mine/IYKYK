@@ -87,11 +87,142 @@ export async function fetchQuiz(quizId: string, browserId?: string, participantN
   return await response.json();
 }
 
+export interface LumiSessionUser {
+  sub: string;
+  name: string;
+  username: string | null;
+  email: string | null;
+}
+
+export interface LumiSessionInfo {
+  enabled: boolean;
+  issuer: string;
+  authenticated: boolean;
+  user: LumiSessionUser | null;
+}
+
+export interface MyQuizItem {
+  id: string;
+  userId: string;
+  hostName: string;
+  title: string;
+  description: string;
+  questionCount: number;
+  responseCount: number;
+  createdAt: string;
+}
+
+export interface MyResponseItem {
+  id: string;
+  responseId: string;
+  quizId: string;
+  participantName: string;
+  quizTitle: string;
+  hostName: string;
+  submittedAt: string;
+}
+
+export interface LocalSavedQuiz {
+  quizId: string;
+  secret: string;
+  title: string;
+  hostName: string;
+  createdAt: string;
+}
+
+const LOCAL_QUIZ_KEY = 'iykyk_local_quizzes_v1';
+
+export function loadLocalSavedQuizzes(): LocalSavedQuiz[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(LOCAL_QUIZ_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item) => item && typeof item.quizId === 'string' && typeof item.secret === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalQuizRecord(entry: LocalSavedQuiz): void {
+  if (typeof localStorage === 'undefined' || !entry.quizId || !entry.secret) return;
+  try {
+    const prev = loadLocalSavedQuizzes().filter((item) => item.quizId !== entry.quizId);
+    const next = [entry, ...prev].slice(0, 30);
+    localStorage.setItem(LOCAL_QUIZ_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function removeLocalQuizRecords(quizIds: string[]): void {
+  if (typeof localStorage === 'undefined' || quizIds.length === 0) return;
+  try {
+    const drop = new Set(quizIds);
+    const next = loadLocalSavedQuizzes().filter((item) => !drop.has(item.quizId));
+    localStorage.setItem(LOCAL_QUIZ_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function fetchLumiSession(): Promise<LumiSessionInfo> {
+  const response = await fetch('/api/auth/session', {
+    cache: 'no-store',
+    credentials: 'same-origin',
+  });
+  if (!response.ok) {
+    throw new Error('Failed to fetch auth session');
+  }
+  return await response.json();
+}
+
+export async function logoutLumiSession(): Promise<void> {
+  await fetch('/api/auth/logout', {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+}
+
+export async function fetchMyQuizzes(): Promise<{ quizzes: MyQuizItem[]; responses: MyResponseItem[] }> {
+  const response = await fetch('/api/my-quizzes', {
+    cache: 'no-store',
+    credentials: 'same-origin',
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.error || '获取我的题单失败');
+  }
+  return await response.json();
+}
+
+export async function claimQuizzes(
+  items: Array<{ quizId: string; secret: string }>,
+): Promise<{ claimed: Array<{ quizId: string; title: string }>; failed: Array<{ quizId: string; reason: string }> }> {
+  const response = await fetch('/api/claim-quiz', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ items }),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.error || '认领试卷失败');
+  }
+  return await response.json();
+}
+
 /**
- * 获取试卷的所有回答（需要密语）
+ * 获取试卷的所有回答（需要密语或已关联的 xLumi ID 会话）
  */
-export async function fetchResults(quizId: string, secret: string) {
-  const response = await fetch(`/api/results?quizId=${encodeURIComponent(quizId)}&secret=${encodeURIComponent(secret)}`);
+export async function fetchResults(quizId: string, secret?: string) {
+  const params = new URLSearchParams({ quizId });
+  if (secret) params.set('secret', secret);
+  const response = await fetch(`/api/results?${params.toString()}`, {
+    credentials: 'same-origin',
+  });
 
   if (!response.ok) {
     const error = await response.json();

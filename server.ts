@@ -1,20 +1,22 @@
 import 'dotenv/config';
 import express from 'express';
 import { getDb, closeDb } from './api/_lib/db.js';
+import { registerAuthRoutes, type OidcOverrides } from './api/_lib/oidc.js';
 import createQuizHandler from './api/create-quiz.js';
 import getQuizHandler from './api/get-quiz.js';
 import submitHandler from './api/submit.js';
 import resultsHandler from './api/results.js';
+import myQuizzesHandler from './api/my-quizzes.js';
+import claimQuizHandler from './api/claim-quiz.js';
 
-async function startServer() {
+export function createIykykApp(options: { oidc?: OidcOverrides } = {}) {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3300;
-  const HOST = process.env.HOST || '127.0.0.1';
 
   // Ensure SQLite DB and schema are initialized at startup
   getDb();
 
   app.use(express.json());
+  app.use(express.urlencoded({ extended: false }));
 
   app.get('/healthz', (_req, res) => {
     try {
@@ -27,10 +29,12 @@ async function startServer() {
   });
 
   // API routes
-  app.use('/api', (req, res, next) => {
+  app.use('/api', (req, _res, next) => {
     console.log(`[API] ${req.method} ${req.url}`);
     next();
   });
+
+  registerAuthRoutes(app, options.oidc);
 
   app.post('/api/create-quiz', async (req, res) => {
     try {
@@ -68,6 +72,32 @@ async function startServer() {
     }
   });
 
+  app.get('/api/my-quizzes', async (req, res) => {
+    try {
+      await (myQuizzesHandler as any)(req, res);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: 'Internal Server Error' });
+    }
+  });
+
+  app.post('/api/claim-quiz', async (req, res) => {
+    try {
+      await (claimQuizHandler as any)(req, res);
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: 'Internal Server Error' });
+    }
+  });
+
+  return app;
+}
+
+async function startServer() {
+  const app = createIykykApp();
+  const PORT = Number(process.env.PORT) || 3300;
+  const HOST = process.env.HOST || '127.0.0.1';
+
   // Vite middleware for development (in production nginx serves dist/ directly)
   if (process.env.NODE_ENV !== 'production') {
     const vitePkg = 'vite';
@@ -94,4 +124,6 @@ async function startServer() {
   process.on('SIGTERM', shutdown);
 }
 
-startServer();
+if (!process.env.IYKYK_DISABLE_AUTOSTART) {
+  startServer();
+}

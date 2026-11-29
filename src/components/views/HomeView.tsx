@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Github, Edit2, Rocket, Users, ChevronRight, X, Loader2, AlertTriangle } from "lucide-react";
+import { Github, Edit2, Rocket, Users, ChevronRight, X, Loader2, AlertTriangle, LogIn, FolderHeart } from "lucide-react";
 import { ScrollArea } from "../ui/ScrollArea";
 import ReactMarkdown from "react-markdown";
+import type { LumiSessionInfo } from "../../lib/api";
 
 interface HomeViewProps {
   hostName: string;
@@ -16,6 +17,9 @@ interface HomeViewProps {
   isLoadingResults?: boolean;
   quizData?: any;
   alreadySubmitted?: boolean;
+  lumiSession?: LumiSessionInfo | null;
+  onOpenMyQuizzes?: () => void;
+  onLumiLogin?: () => void;
 }
 
 export function HomeGreenWindow({ commitHash, delay = 0.4, userId }: { commitHash: string, delay?: number, userId?: string }) {
@@ -64,7 +68,10 @@ export default function HomeView({
   onViewResults,
   isLoadingResults,
   quizData,
-  alreadySubmitted
+  alreadySubmitted,
+  lumiSession,
+  onOpenMyQuizzes,
+  onLumiLogin
 }: HomeViewProps & { onEnterCreateMode?: () => void }) {
   const isCustomQuiz = typeof window !== "undefined" && (() => {
     const path = window.location.pathname;
@@ -100,7 +107,26 @@ export default function HomeView({
       className="flex flex-col flex-1 w-full min-h-0 overflow-hidden relative"
     >
       {onEnterCreateMode && (
-        <div className="absolute top-6 right-6 z-50">
+        <div className="absolute top-6 right-6 z-50 flex items-center gap-2">
+          {lumiSession?.enabled && (
+            lumiSession.authenticated ? (
+              <button
+                onClick={onOpenMyQuizzes}
+                className="text-sm font-medium text-gray-700 hover:text-klein-blue flex items-center gap-1.5 transition-colors bg-white/50 backdrop-blur-sm px-3 py-1.5 rounded-xl border border-white/40 shadow-sm"
+                title="查看我的题单与认领历史出题"
+              >
+                <FolderHeart size={14} /> 我的题单
+              </button>
+            ) : (
+              <button
+                onClick={onLumiLogin}
+                className="text-sm font-medium text-gray-600 hover:text-klein-blue flex items-center gap-1.5 transition-colors bg-white/50 backdrop-blur-sm px-3 py-1.5 rounded-xl border border-white/40 shadow-sm"
+                title="可选登录 xLumi ID 以管理我的题单"
+              >
+                <LogIn size={14} /> 登录
+              </button>
+            )
+          )}
           <button 
             onClick={onEnterCreateMode}
             className="text-sm font-medium text-klein-blue hover:text-klein-blue-light flex items-center gap-1.5 transition-colors bg-white/50 backdrop-blur-sm px-3 py-1.5 rounded-xl border border-white/40 shadow-sm"

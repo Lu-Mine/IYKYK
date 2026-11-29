@@ -6,6 +6,7 @@ import {
   getDb,
   safeJsonParse,
 } from './_lib/db.js';
+import { resolveSessionFromRequest } from './_lib/oidc.js';
 import { QUESTIONS, HOST_SCORES } from '../src/lib/constants.js';
 
 function calculateScore(userScores: number[], hostScores: number[], totalQuestions: number): number {
@@ -49,6 +50,7 @@ export default async function handler(req: any, res: any) {
     let quizData: {
       id: string;
       userId: string;
+      ownerSub?: string | null;
       secret: string;
       questions: string[];
       hostScores: number[];
@@ -59,6 +61,7 @@ export default async function handler(req: any, res: any) {
       quizData = {
         id: 'default_quiz',
         userId: 'default_quiz',
+        ownerSub: null,
         secret: 'IfYouKnowYouKnow',
         questions: QUESTIONS,
         hostScores: HOST_SCORES,
@@ -72,6 +75,7 @@ export default async function handler(req: any, res: any) {
       quizData = {
         id: row.id,
         userId: row.user_id || row.id,
+        ownerSub: row.owner_sub ?? null,
         secret: row.secret,
         questions: safeJsonParse<string[]>(row.questions, []),
         hostScores: safeJsonParse<number[]>(row.host_scores, []),
@@ -79,7 +83,9 @@ export default async function handler(req: any, res: any) {
       };
     }
 
-    if (quizData.secret !== secret) {
+    const session = resolveSessionFromRequest(req, db);
+    const isAccountOwner = Boolean(session?.sub && quizData.ownerSub && session.sub === quizData.ownerSub);
+    if (!isAccountOwner && quizData.secret !== secret) {
       return res.status(401).json({ error: 'Unauthorized: Incorrect secret' });
     }
 

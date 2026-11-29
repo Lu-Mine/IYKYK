@@ -4,16 +4,17 @@ import { ArrowLeft, Home, Rocket, Edit2, Users, X, ChevronRight, Loader2 } from 
 import { motion, AnimatePresence } from "motion/react";
 import { HOST_NAME, HOST_SCORES, QUESTIONS } from "./lib/constants";
 import { calculateResultScore } from "./lib/quizUtils";
-import { submitQuizResponse, fetchQuiz, fetchResults } from "./lib/api";
+import { submitQuizResponse, fetchQuiz, fetchResults, fetchLumiSession, logoutLumiSession, type LumiSessionInfo } from "./lib/api";
 import HomeView, { HomeGreenWindow } from "./components/views/HomeView";
 import QuizView from "./components/views/QuizView";
 import OverviewView from "./components/views/OverviewView";
 import ResultView from "./components/views/ResultView";
 import CreateQuiz from "./components/CreateQuiz";
 import ResultsListView from "./components/views/ResultsListView";
+import MyQuizzesView from "./components/views/MyQuizzesView";
 import ConfirmModal from "./components/ui/ConfirmModal";
 
-type ViewState = "home" | "quiz" | "overview" | "result" | "resultsList";
+type ViewState = "home" | "quiz" | "overview" | "result" | "resultsList" | "myQuizzes";
 
 const WaveBackground = ({ active }: { active: boolean }) => {
   return (
@@ -222,6 +223,38 @@ export default function App() {
   const [alreadySubmitted, setAlreadySubmitted] = useState(false);
   const [shuffledOrder, setShuffledOrder] = useState<number[]>([]);
   const [visualUserScores, setVisualUserScores] = useState<number[]>([]);
+  const [lumiSession, setLumiSession] = useState<LumiSessionInfo | null>(null);
+  const [managedQuizId, setManagedQuizId] = useState<string | null>(null);
+
+  const loadLumiSession = useCallback(async () => {
+    try {
+      const s = await fetchLumiSession();
+      setLumiSession(s);
+    } catch {
+      // Ignore transient auth check error
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLumiSession();
+  }, [loadLumiSession]);
+
+  useEffect(() => {
+    if (lumiSession?.authenticated && lumiSession.user && !userName) {
+      setUserName(lumiSession.user.name || lumiSession.user.username || "");
+    }
+  }, [lumiSession]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("my") === "1" && lumiSession?.authenticated) {
+      setView("myQuizzes");
+      params.delete("my");
+      const next = params.toString();
+      window.history.replaceState(null, "", next ? `${window.location.pathname}?${next}` : window.location.pathname);
+    }
+  }, [lumiSession?.authenticated]);
 
   useEffect(() => {
     let bId = localStorage.getItem('iykyk_browser_id');
@@ -619,12 +652,12 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isCreatingMode, view, currentQuestion, totalQuestions, userName, userScores, isTransitioning, handlePrev, handleStart, handleSubmit, handleScore, reviewResult, showSecretModal, activeOverlayQuestion]);
 
-  const handleViewResults = async (secret: string) => {
+  const handleViewResults = async (secretInput?: string, overrideQuizId?: string) => {
     setIsLoadingResults(true);
     setResultsError(null);
     try {
-      let quizId = quizData.userId || 'default_quiz';
-      if (!quizData.userId) {
+      let quizId = overrideQuizId || quizData.userId || 'default_quiz';
+      if (!overrideQuizId && !quizData.userId) {
         const path = window.location.pathname;
         const match = path.match(/\/customquiz\/([^/?#]+)/);
         const urlParams = new URLSearchParams(window.location.search);
@@ -634,7 +667,22 @@ export default function App() {
         }
         quizId = qId || 'default_quiz';
       }
-      const data = await fetchResults(quizId, secret);
+      if (overrideQuizId) {
+        const qData = await fetchQuiz(overrideQuizId);
+        setQuizData({
+          questions: qData.questions || QUESTIONS,
+          hostScores: qData.hostScores || HOST_SCORES,
+          hostName: qData.hostName || HOST_NAME,
+          userId: qData.userId || overrideQuizId,
+          title: qData.title || "定制试卷",
+          description: qData.description || "",
+          settings: qData.settings || { allowRepeat: true, showAnalysis: true, shuffleQuestions: false },
+        });
+        setManagedQuizId(overrideQuizId);
+      } else {
+        setManagedQuizId(null);
+      }
+      const data = await fetchResults(quizId, secretInput);
       setResults(Array.isArray(data) ? data : (data.results || []));
       setView("resultsList");
     } catch (err: any) {
@@ -657,6 +705,14 @@ export default function App() {
         qId = decodeURIComponent(match[1]);
       }
       quizId = qId || 'default_quiz';
+    }
+    if (lumiSession?.authenticated && quizId !== 'default_quiz') {
+      try {
+        await handleViewResults(undefined);
+        return;
+      } catch {
+        // Fall back to secret flow if not owned by this account
+      }
     }
     const savedSecret = sessionStorage.getItem(`iykyk_verified_secret_${quizId}`);
     if (savedSecret) {
@@ -746,12 +802,12 @@ export default function App() {
   };
 
   return (
-    <div className={`h-[100dvh] text-gray-dark font-sans flex flex-col items-center px-4 pt-6 pb-4 sm:px-8 sm:pt-12 sm:pb-6 overflow-hidden w-full relative transition-[padding] duration-500 ease-out ${(isCreatingMode || !!reviewResult || view === 'resultsList') ? 'theme-blue selection:bg-klein-blue selection:text-white' : 'selection:bg-green-forest selection:text-white'}`}>
+    <div className={`h-[100dvh] text-gray-dark font-sans flex flex-col items-center px-4 pt-6 pb-4 sm:px-8 sm:pt-12 sm:pb-6 overflow-hidden w-full relative transition-[padding] duration-500 ease-out ${(isCreatingMode || !!reviewResult || view === 'resultsList' || view === 'myQuizzes') ? 'theme-blue selection:bg-klein-blue selection:text-white' : 'selection:bg-green-forest selection:text-white'}`}>
       {/* Background elements */}
       <div 
         className="absolute inset-0 z-0 bg-[length:300%_300%] animate-bg-pan bg-gradient-to-br from-[#d4e0c1] via-[#f7f9f4] to-[#b5cca1]"
       />
-      <WaveBackground active={isCreatingMode || !!reviewResult || view === 'resultsList'} />
+      <WaveBackground active={isCreatingMode || !!reviewResult || view === 'resultsList' || view === 'myQuizzes'} />
       
       {isAIStudio && !isCreatingMode && showQuizContent && (
         <button
@@ -840,7 +896,7 @@ export default function App() {
                 initial={{ x: "150vw", opacity: 0 }}
                 animate={{ x: 0, opacity: 1, transition: { delay: 0.75, duration: 0.8, ease: [0.25, 0.1, 0.25, 1] } }}
                 exit={{ x: "150vw", opacity: 0, transition: { duration: 0.8, ease: [0.25, 0.1, 0.25, 1] } }}
-                className={`w-full flex flex-col min-h-0 relative glass-parent-container ${view === 'resultsList' ? 'h-auto max-h-[80vh] pb-2' : 'h-full'}`}
+                className={`w-full flex flex-col min-h-0 relative glass-parent-container ${(view === 'resultsList' || view === 'myQuizzes') ? 'h-auto max-h-[80vh] pb-2' : 'h-full'}`}
               >
                 <motion.div 
                    layout 
@@ -855,7 +911,7 @@ export default function App() {
                   )}
                 </AnimatePresence>
 
-                <div className={`w-full ${quizLoadError ? 'bg-red-50/95 border-red-200' : 'bg-white/60 border-white/50'} backdrop-blur-2xl border rounded-3xl shadow-xl overflow-hidden flex flex-col relative z-10 min-h-0 ${view === 'resultsList' ? 'h-auto max-h-[calc(80vh)]' : 'h-full'}`}>
+                <div className={`w-full ${quizLoadError ? 'bg-red-50/95 border-red-200' : 'bg-white/60 border-white/50'} backdrop-blur-2xl border rounded-3xl shadow-xl overflow-hidden flex flex-col relative z-10 min-h-0 ${(view === 'resultsList' || view === 'myQuizzes') ? 'h-auto max-h-[calc(80vh)]' : 'h-full'}`}>
                   {quizLoadError ? (
                     <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-red-800 animate-fade-in">
                       <Edit2 size={40} className="mx-auto mb-4 text-red-500 opacity-80" />
@@ -877,13 +933,47 @@ export default function App() {
                       isLoadingResults={isLoadingResults}
                       quizData={quizData}
                       alreadySubmitted={alreadySubmitted}
+                      lumiSession={lumiSession}
+                      onOpenMyQuizzes={() => setView("myQuizzes")}
+                      onLumiLogin={() => {
+                        const target = `${window.location.pathname}${window.location.search ? `${window.location.search}&my=1` : '?my=1'}`;
+                        window.location.assign(`/api/auth/login?redirectTo=${encodeURIComponent(target)}`);
+                      }}
+                    />
+                  )}
+
+                  {view === "myQuizzes" && lumiSession?.authenticated && lumiSession.user && (
+                    <MyQuizzesView
+                      user={lumiSession.user}
+                      issuer={lumiSession.issuer}
+                      onBack={() => setView("home")}
+                      onLogout={async () => {
+                        await logoutLumiSession();
+                        setLumiSession((prev) => prev ? { ...prev, authenticated: false, user: null } : prev);
+                        setView("home");
+                      }}
+                      onOpenQuizResults={async (qId) => {
+                        await handleViewResults(undefined, qId);
+                      }}
+                      onCreateNew={() => {
+                        hasSwitchedMode.current = true;
+                        setView("home");
+                        setIsCreatingMode(true);
+                      }}
                     />
                   )}
 
                   {view === "resultsList" && (
                     <ResultsListView 
                       results={results}
-                      onBack={resetToHome}
+                      onBack={() => {
+                        if (managedQuizId) {
+                          setManagedQuizId(null);
+                          setView("myQuizzes");
+                        } else {
+                          resetToHome();
+                        }
+                      }}
                       onReview={handleReviewResponse}
                       hostScores={quizData.hostScores}
                     />
@@ -1120,7 +1210,7 @@ export default function App() {
           target="_blank"
           rel="noopener noreferrer"
           className={`inline-flex items-center gap-1 transition-colors ${
-            isCreatingMode || !!reviewResult || view === "resultsList"
+            isCreatingMode || !!reviewResult || view === "resultsList" || view === "myQuizzes"
               ? "hover:text-klein-blue"
               : "hover:text-green-dark"
           }`}
@@ -1150,7 +1240,7 @@ export default function App() {
               target="_blank"
               rel="noopener noreferrer"
               className={`transition-colors ${
-                isCreatingMode || !!reviewResult || view === "resultsList"
+                isCreatingMode || !!reviewResult || view === "resultsList" || view === "myQuizzes"
                   ? "hover:text-klein-blue"
                   : "hover:text-green-dark"
               }`}

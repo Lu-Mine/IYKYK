@@ -8,6 +8,7 @@ import {
   hasExistingResponse,
   safeJsonParse,
 } from './_lib/db.js';
+import { resolveSessionFromRequest } from './_lib/oidc.js';
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
@@ -69,16 +70,18 @@ export default async function handler(req: any, res: any) {
         : new Date().toISOString();
     const createdAtStr = createdAt || new Date().toISOString();
     const storedQuizId = quiz ? quiz.id : quizId;
+    const session = resolveSessionFromRequest(req, db);
 
     db.prepare(`
       INSERT INTO responses (
-        id, response_id, quiz_id, participant_name, participant_scores,
+        id, response_id, quiz_id, respondent_sub, participant_name, participant_scores,
         answers, submitted_at, created_at, device_info, ip, browser_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       responseIdStr,
       responseIdStr,
       storedQuizId,
+      session?.sub ?? null,
       participantName,
       JSON.stringify(participantScores),
       JSON.stringify(answers),

@@ -11,6 +11,7 @@ export interface QuizSettings {
 export interface QuizRow {
   id: string;
   user_id: string;
+  owner_sub?: string | null;
   host_name: string | null;
   title: string;
   description: string | null;
@@ -26,6 +27,7 @@ export interface ResponseRow {
   id: string;
   response_id: string;
   quiz_id: string;
+  respondent_sub?: string | null;
   participant_name: string;
   participant_scores: string;
   answers: string;
@@ -75,6 +77,12 @@ CREATE TABLE IF NOT EXISTS responses (
 
 CREATE INDEX IF NOT EXISTS idx_responses_quiz_id ON responses (quiz_id);
 CREATE INDEX IF NOT EXISTS idx_responses_quiz_dedup ON responses (quiz_id, participant_name, browser_id, ip);
+
+CREATE TABLE IF NOT EXISTS lumi_revocations (
+  sub TEXT PRIMARY KEY,
+  session_version INTEGER NOT NULL,
+  revoked_before INTEGER NOT NULL
+);
 `;
 
 const globalWithSqlite = globalThis as typeof globalThis & {
@@ -99,6 +107,18 @@ export function getDb(): Database.Database {
   db.pragma('journal_mode = WAL');
   db.pragma('busy_timeout = 5000');
   db.exec(SCHEMA_SQL);
+
+  const quizCols = (db.pragma('table_info(quizzes)') as Array<{ name: string }>).map((c) => c.name);
+  if (!quizCols.includes('owner_sub')) {
+    db.exec('ALTER TABLE quizzes ADD COLUMN owner_sub TEXT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_quizzes_owner_sub ON quizzes (owner_sub)');
+
+  const respCols = (db.pragma('table_info(responses)') as Array<{ name: string }>).map((c) => c.name);
+  if (!respCols.includes('respondent_sub')) {
+    db.exec('ALTER TABLE responses ADD COLUMN respondent_sub TEXT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_responses_respondent_sub ON responses (respondent_sub)');
 
   globalWithSqlite._iykykDb = db;
   return db;
@@ -164,4 +184,28 @@ export function hasExistingResponse(
   const sql = `SELECT 1 FROM responses WHERE quiz_id IN (${quizPlaceholders}) AND (${orClauses.join(' OR ')}) LIMIT 1`;
   const row = db.prepare(sql).get(...uniqueQuizIds, ...orParams);
   return !!row;
+}
+
+export function recordLumiRevocation(
+  db: Database.Database,
+  sub: string,
+  sessionVersion: number,
+  revokedBefore = Date.now(),
+): void {
+  db.prepare(`
+    INSERT INTO lumi_revocations (sub, session_version, revoked_before)
+    VALUES (?, ?, ?)
+    ON CONFLICT(sub) DO UPDATE SET
+      session_version = MAX(lumi_revocations.session_version, excluded.session_version),
+      revoked_before = MAX(lumi_revocations.revoked_before, excluded.revoked_before)
+  `).run(sub, Number(sessionVersion) || 0, revokedBefore);
+}
+
+export function getLumiRevocation(
+  db: Database.Database,
+  sub: string,
+): { sub: string; session_version: number; revoked_before: number } | undefined {
+  return db
+    .prepare('SELECT sub, session_version, revoked_before FROM lumi_revocations WHERE sub = ?')
+    .get(sub) as { sub: string; session_version: number; revoked_before: number } | undefined;
 }
