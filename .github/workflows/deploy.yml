@@ -74,9 +74,23 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
         run: |
-          rsync -az --delete --partial \
-            -e "ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes" \
-            _staging/ "${DEPLOY_USER}@${DEPLOY_HOST}:/www/wwwroot/iykyk/staging/"
-          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "${DEPLOY_USER}@${DEPLOY_HOST}" \
+          SSH_CMD="ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+          $SSH_CMD "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p /www/wwwroot/iykyk/staging"
+          synced=0
+          for attempt in 1 2 3; do
+            echo "Rsync attempt ${attempt}/3..."
+            if rsync -rlzc --delete --partial --timeout=60 --stats \
+              -e "$SSH_CMD" \
+              _staging/ "${DEPLOY_USER}@${DEPLOY_HOST}:/www/wwwroot/iykyk/staging/"; then
+              synced=1
+              break
+            fi
+            echo "Rsync attempt ${attempt} failed; retrying in 5s..." >&2
+            sleep 5
+          done
+          if [ "$synced" -ne 1 ]; then
+            echo "Rsync failed after 3 attempts" >&2
+            exit 1
+          fi
+          $SSH_CMD "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "sudo /usr/local/bin/lumine-deploy iykyk ${{ github.sha }} iykyk.service"
