@@ -69,6 +69,7 @@ jobs:
           path: _staging/
           retention-days: 3
           compression-level: 0
+          include-hidden-files: true
 
   deploy:
     needs: build
